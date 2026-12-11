@@ -110,7 +110,7 @@ async def produce_episode_task(job_id, req: EpisodeRequest):
         prompt = f"""Du bist ein japanischer Top-Anime-Regisseur (Stil: Solo Leveling, Baki & One Piece). Erstelle Staffel {req.season}, Folge {req.episode} zur Idee: "{req.idea}". Hauptfigur: {req.char_name} ({req.char_desc}). Aktueller Stand: {bible.get('level')}. Letzter Cliffhanger: {bible.get('cliffhanger')}. Bisherige Handlung: {past_summary}. Keine Erzähler-Stimme! Nur echte Charakter-Dialoge (hero, villain, ally, master) und Kämpfe mit extremem Cliffhanger am Ende. Antworte NUR als JSON mit {req.acts} Szenen: {{"titel": "Episodentitel", "zusammenfassung": "1 Satz für Serien-Bibel", "neues_level": "Aktuelles Level/Fluch-Stufe nach dieser Folge", "cliffhanger": "Offener Cliffhanger am Ende der Folge", "szenen": [{{"nr": 1, "rolle": "hero", "sprecher": "{req.char_name}", "dialog": "Gesprochener Satz auf Deutsch", "bild_prompt": "Detailed English HD anime keyframe prompt"}}]}}"""
         script = call_groq_json(req.groq_key, prompt)
         clip_files = []
-                img_base = "".join(["https://", "image.", "pollinations.", "ai", "/prompt/"])
+        img_base = "".join(["https://", "image.", "pollinations.", "ai", "/prompt/"])
 
 
         JOBS[job_id]["step"] = "2/4: Produziere Anime-Opening & Titelsong..."
