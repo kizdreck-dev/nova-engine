@@ -66,7 +66,7 @@ def call_groq(key, prompt):
     res = requests.post(
         groq_endpoint,
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        json={"model": "llama-3.3-70b-versatile", "messages": [{"role": "user", "content": prompt}]}
+        json={"model": "llama-3.1-8b-instant", "messages": [{"role": "user", "content": prompt}]}
     ).json()
     raw = res["choices"][0]["message"]["content"]
     return json.loads(raw[raw.find("{"):raw.rfind("}")+1])
