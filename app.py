@@ -99,28 +99,46 @@ def run_chat_task(job_id, req: ChatRequest):
         CHAT_JOBS[job_id] = {"status": "done", "reply": reply}
     except Exception as e:
         CHAT_JOBS[job_id] = {"status": "error", "error": str(e)}
+from PIL import Image, ImageDraw
+
+def fetch_or_create_scene_image(url, out_path, title_text, color_seed=0):
+    try:
+        r = requests.get(url, timeout=15)
+        if r.status_code == 200 and len(r.content) > 2000:
+            with open(out_path, "wb") as f:
+                f.write(r.content)
+            return
+    except Exception:
+        pass
+    colors = [(15, 23, 42), (30, 15, 45), (45, 20, 15), (10, 35, 40)]
+    bg = colors[color_seed % len(colors)]
+    img = Image.new("RGB", (960, 540), color=bg)
+    draw = ImageDraw.Draw(img)
+    for i in range(0, 960, 40):
+        draw.line([(i, 0), (960 - i, 540)], fill=(251, 191, 36), width=2)
+    draw.rectangle([40, 40, 920, 500], outline=(56, 189, 248), width=4)
+    draw.text((70, 250), title_text[:60], fill=(248, 250, 252))
+    img.save(out_path, "JPEG")
 
 async def produce_episode_task(job_id, req: EpisodeRequest):
     temp_files = []
     try:
         bible = load_json(BIBLE_FILE, {"episoden": [], "completed": [], "level": "Level 1 (Menschliches Training & erste Fluch-Funken)", "cliffhanger": "Keiner"})
         past_summary = " | ".join(bible["episoden"][-5:]) if bible["episoden"] else "Erste Folge der Serie."
-        JOBS[job_id] = {"status": "running", "step": "1/4: Schreibe Solo-Leveling-Drehbuch & Dialoge..."}
+        JOBS[job_id] = {"status": "running", "step": "1/4: Schreibe Drehbuch & Dialoge..."}
 
-        prompt = f"""Du bist ein japanischer Top-Anime-Regisseur (Stil: Solo Leveling, Baki & One Piece). Erstelle Staffel {req.season}, Folge {req.episode} zur Idee: "{req.idea}". Hauptfigur: {req.char_name} ({req.char_desc}). Aktueller Stand: {bible.get('level')}. Letzter Cliffhanger: {bible.get('cliffhanger')}. Bisherige Handlung: {past_summary}. Keine Erzähler-Stimme! Nur echte Charakter-Dialoge (hero, villain, ally, master) und Kämpfe mit extremem Cliffhanger am Ende. Antworte NUR als JSON mit {req.acts} Szenen: {{"titel": "Episodentitel", "zusammenfassung": "1 Satz für Serien-Bibel", "neues_level": "Aktuelles Level/Fluch-Stufe nach dieser Folge", "cliffhanger": "Offener Cliffhanger am Ende der Folge", "szenen": [{{"nr": 1, "rolle": "hero", "sprecher": "{req.char_name}", "dialog": "Gesprochener Satz auf Deutsch", "bild_prompt": "Detailed English HD anime keyframe prompt"}}]}}"""
+        prompt = f"""Du bist ein japanischer Top-Anime-Regisseur (Stil: Solo Leveling, Baki & One Piece). Erstelle Staffel {req.season}, Folge {req.episode} zur Idee: "{req.idea}". Hauptfigur: {req.char_name} ({req.char_desc}). Aktueller Stand: {bible.get('level')}. Letzter Cliffhanger: {bible.get('cliffhanger')}. Bisherige Handlung: {past_summary}. Keine Erzähler-Stimme! Nur echte Charakter-Dialoge (hero, villain, ally, master) und Kämpfe mit extremem Cliffhanger am Ende. Antworte NUR als JSON mit {req.acts} Szenen: {{"titel": "Episodentitel", "zusammenfassung": "1 Satz für Serien-Bibel", "neues_level": "Aktuelles Level nach dieser Folge", "cliffhanger": "Offener Cliffhanger am Ende", "szenen": [{{"nr": 1, "rolle": "hero", "sprecher": "{req.char_name}", "dialog": "Gesprochener Satz auf Deutsch", "bild_prompt": "Detailed English anime keyframe prompt"}}]}}"""
         script = call_groq_json(req.groq_key, prompt)
         clip_files = []
         img_base = "".join(["https://", "image.", "pollinations.", "ai", "/prompt/"])
-
 
         JOBS[job_id]["step"] = "2/4: Produziere Anime-Opening & Titelsong..."
         op_wav, op_img, op_mp4 = f"output/{job_id}_op.wav", f"output/{job_id}_op.jpg", f"output/{job_id}_op.mp4"
         temp_files.extend([op_wav, op_img, op_mp4])
         create_anime_intro_audio(op_wav, duration=8)
-        op_url = img_base + requests.utils.quote(req.style + ", " + req.char_desc + ", epic anime opening title screen") + "?width=1280&height=720&seed=777&nologo=true"
-        with open(op_img, "wb") as f:
-            f.write(requests.get(op_url, timeout=60).content)
-        subprocess.run(["ffmpeg", "-y", "-loop", "1", "-i", op_img, "-i", op_wav, "-vf", "scale=1280:720,zoompan=z='min(zoom+0.0015,1.15)':d=200:s=1280x720", "-c:v", "libx264", "-preset", "ultrafast", "-t", "8", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", op_mp4], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        op_url = img_base + requests.utils.quote(req.style + ", " + req.char_desc + ", epic anime opening title screen") + "?width=960&height=540&seed=777&nologo=true"
+        fetch_or_create_scene_image(op_url, op_img, f"STAFFEL {req.season} FOLGE {req.episode}: {script['titel']}", 0)
+        subprocess.run(["ffmpeg", "-y", "-threads", "1", "-loop", "1", "-i", op_img, "-i", op_wav, "-vf", "scale=960:540", "-c:v", "libx264", "-preset", "ultrafast", "-t", "8", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", op_mp4], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         clip_files.append(op_mp4)
 
         for idx, s in enumerate(script["szenen"]):
@@ -128,20 +146,19 @@ async def produce_episode_task(job_id, req: EpisodeRequest):
             img_path, aud_path, vid_path = f"output/{job_id}_s{idx}.jpg", f"output/{job_id}_s{idx}.mp3", f"output/{job_id}_s{idx}.mp4"
             temp_files.extend([img_path, aud_path, vid_path])
             full_p = f"{req.style}, {req.char_desc}, {s['bild_prompt']}"
-            img_u = img_base + requests.utils.quote(full_p) + f"?width=1280&height=720&seed={1000+idx}&nologo=true"
-            with open(img_path, "wb") as f:
-                f.write(requests.get(img_u, timeout=60).content)
+            img_u = img_base + requests.utils.quote(full_p) + f"?width=960&height=540&seed={1000+idx}&nologo=true"
+            fetch_or_create_scene_image(img_u, img_path, f"Szene {idx+1}: {s['sprecher']}", idx + 1)
             await generate_voice_line(s["dialog"], s.get("rolle", "hero"), aud_path)
-            subprocess.run(["ffmpeg", "-y", "-loop", "1", "-i", img_path, "-i", aud_path, "-vf", "scale=1280:720,zoompan=z='min(zoom+0.001,1.12)':d=250:s=1280x720", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", vid_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["ffmpeg", "-y", "-threads", "1", "-loop", "1", "-i", img_path, "-i", aud_path, "-vf", "scale=960:540", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", vid_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             clip_files.append(vid_path)
 
-        JOBS[job_id]["step"] = "4/4: Schneide fertige HD MP4-Episode..."
+        JOBS[job_id]["step"] = "4/4: Schneide fertige MP4-Episode..."
         list_txt, final_mp4 = f"output/{job_id}_list.txt", f"output/{job_id}_FINAL.mp4"
         temp_files.append(list_txt)
         with open(list_txt, "w") as f:
             for c in clip_files:
                 f.write(f"file '{os.path.abspath(c)}'\n")
-        subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_txt, "-c", "copy", final_mp4], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["ffmpeg", "-y", "-threads", "1", "-f", "concat", "-safe", "0", "-i", list_txt, "-c", "copy", final_mp4], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         for tf in temp_files:
             if os.path.exists(tf):
@@ -160,6 +177,8 @@ async def produce_episode_task(job_id, req: EpisodeRequest):
         JOBS[job_id] = {"status": "done", "video_file": f"{job_id}_FINAL.mp4", "script": script}
     except Exception as e:
         JOBS[job_id] = {"status": "error", "error": str(e)}
+
+
 
 async def night_autopilot_loop(req: NightAutopilotRequest):
     global NIGHT_RUNNING
