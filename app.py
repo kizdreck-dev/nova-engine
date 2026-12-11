@@ -78,7 +78,8 @@ async def generate_voice_line(text, speaker_role, out_mp3):
     await communicate.save(out_mp3)
 
 def call_groq_raw(key, messages, model="openai/gpt-oss-120b"):
-    groq_endpoint = "https://groq.com"
+        groq_endpoint = "".join(["https://", "api.", "groq.", "com", "/openai/v1/chat/completions"])
+
     res = requests.post(
         groq_endpoint,
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
@@ -109,7 +110,8 @@ async def produce_episode_task(job_id, req: EpisodeRequest):
         prompt = f"""Du bist ein japanischer Top-Anime-Regisseur (Stil: Solo Leveling, Baki & One Piece). Erstelle Staffel {req.season}, Folge {req.episode} zur Idee: "{req.idea}". Hauptfigur: {req.char_name} ({req.char_desc}). Aktueller Stand: {bible.get('level')}. Letzter Cliffhanger: {bible.get('cliffhanger')}. Bisherige Handlung: {past_summary}. Keine Erzähler-Stimme! Nur echte Charakter-Dialoge (hero, villain, ally, master) und Kämpfe mit extremem Cliffhanger am Ende. Antworte NUR als JSON mit {req.acts} Szenen: {{"titel": "Episodentitel", "zusammenfassung": "1 Satz für Serien-Bibel", "neues_level": "Aktuelles Level/Fluch-Stufe nach dieser Folge", "cliffhanger": "Offener Cliffhanger am Ende der Folge", "szenen": [{{"nr": 1, "rolle": "hero", "sprecher": "{req.char_name}", "dialog": "Gesprochener Satz auf Deutsch", "bild_prompt": "Detailed English HD anime keyframe prompt"}}]}}"""
         script = call_groq_json(req.groq_key, prompt)
         clip_files = []
-        img_base = "https://pollinations.ai"
+                img_base = "".join(["https://", "image.", "pollinations.", "ai", "/prompt/"])
+
 
         JOBS[job_id]["step"] = "2/4: Produziere Anime-Opening & Titelsong..."
         op_wav, op_img, op_mp4 = f"output/{job_id}_op.wav", f"output/{job_id}_op.jpg", f"output/{job_id}_op.mp4"
