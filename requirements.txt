@@ -1,1 +1,9 @@
+fastapi
+uvicorn
+edge-tts
+requests
+pillow
+numpy
+scipy
+pydantic
 
