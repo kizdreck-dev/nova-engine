@@ -78,8 +78,7 @@ async def generate_voice_line(text, speaker_role, out_mp3):
     await communicate.save(out_mp3)
 
 def call_groq_raw(key, messages, model="openai/gpt-oss-120b"):
-        groq_endpoint = "".join(["https://", "api.", "groq.", "com", "/openai/v1/chat/completions"])
-
+    groq_endpoint = "".join(["https://", "api.", "groq.", "com", "/openai/v1/chat/completions"])
     res = requests.post(
         groq_endpoint,
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
@@ -89,6 +88,7 @@ def call_groq_raw(key, messages, model="openai/gpt-oss-120b"):
     if "error" in res:
         raise Exception(res["error"].get("message", "Groq API Fehler"))
     return res["choices"][0]["message"]["content"]
+
 
 def call_groq_json(key, prompt):
     raw = call_groq_raw(key, [{"role": "user", "content": prompt}])
