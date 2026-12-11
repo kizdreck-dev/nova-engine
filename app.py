@@ -1,4 +1,4 @@
-import os, json, uuid, asyncio, requests, subprocess
+import os, json, uuid, time, asyncio, requests, subprocess
 import numpy as np
 from scipy.io.wavfile import write as write_wav
 from fastapi import FastAPI, BackgroundTasks
@@ -9,21 +9,30 @@ import edge_tts
 
 os.makedirs("output", exist_ok=True)
 BIBLE_FILE = "series_bible.json"
+NIGHT_STATE_FILE = "night_autopilot.json"
 
-def load_bible():
-    if os.path.exists(BIBLE_FILE):
-        with open(BIBLE_FILE, "r", encoding="utf-8") as f:
+def load_json(path, default):
+    if os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
             return json.load(f)
-    return {"episoden": []}
+    return default
 
-def save_bible(data):
-    with open(BIBLE_FILE, "w", encoding="utf-8") as f:
+def save_json(path, data):
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
 
 app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 app.mount("/files", StaticFiles(directory="output"), name="files")
+
 JOBS = {}
+CHAT_JOBS = {}
+NIGHT_RUNNING = False
+
+class ChatRequest(BaseModel):
+    groq_key: str
+    model: str = "openai/gpt-oss-120b"
+    messages: list
 
 class EpisodeRequest(BaseModel):
     groq_key: str
@@ -34,6 +43,13 @@ class EpisodeRequest(BaseModel):
     char_desc: str = ""
     style: str = "shonen battle anime style, baki and dragon ball z inspired, 8k masterpiece"
     acts: int = 4
+
+class NightAutopilotRequest(BaseModel):
+    groq_key: str
+    char_name: str = "Gōki-En"
+    char_desc: str = ""
+    style: str = "shonen battle anime style, baki and dragon ball z inspired, 8k masterpiece"
+    max_episodes: int = 5
 
 def create_anime_intro_audio(filename, duration=8):
     sr = 44100
@@ -61,68 +77,135 @@ async def generate_voice_line(text, speaker_role, out_mp3):
     communicate = edge_tts.Communicate(text, voice, pitch=pitch, rate=rate)
     await communicate.save(out_mp3)
 
-def call_groq(key, prompt):
-        groq_endpoint = "https://api.groq.com/openai/v1/chat/completions"
+def call_groq_raw(key, messages, model="openai/gpt-oss-120b"):
+    groq_endpoint = "https://groq.com"
     res = requests.post(
         groq_endpoint,
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        json={"model": "openai/gpt-oss-120b", "messages": [{"role": "user", "content": prompt}]}
+        json={"model": model, "messages": messages},
+        timeout=90
     ).json()
+    if "error" in res:
+        raise Exception(res["error"].get("message", "Groq API Fehler"))
+    return res["choices"][0]["message"]["content"]
 
-    raw = res["choices"][0]["message"]["content"]
+def call_groq_json(key, prompt):
+    raw = call_groq_raw(key, [{"role": "user", "content": prompt}])
     return json.loads(raw[raw.find("{"):raw.rfind("}")+1])
-async def produce_episode_task(job_id, req: EpisodeRequest):
+def run_chat_task(job_id, req: ChatRequest):
     try:
-        bible = load_bible()
+        reply = call_groq_raw(req.groq_key, req.messages, req.model)
+        CHAT_JOBS[job_id] = {"status": "done", "reply": reply}
+    except Exception as e:
+        CHAT_JOBS[job_id] = {"status": "error", "error": str(e)}
+
+async def produce_episode_task(job_id, req: EpisodeRequest):
+    temp_files = []
+    try:
+        bible = load_json(BIBLE_FILE, {"episoden": [], "completed": [], "level": "Level 1 (Menschliches Training & erste Fluch-Funken)", "cliffhanger": "Keiner"})
         past_summary = " | ".join(bible["episoden"][-5:]) if bible["episoden"] else "Erste Folge der Serie."
         JOBS[job_id] = {"status": "running", "step": "1/4: Schreibe Solo-Leveling-Drehbuch & Dialoge..."}
 
-        prompt = f"""Du bist ein japanischer Top-Anime-Regisseur (Stil: Solo Leveling & One Piece). Erstelle Staffel {req.season}, Folge {req.episode} zur Idee: "{req.idea}". Hauptfigur: {req.char_name} ({req.char_desc}). Bisherige Handlung: {past_summary}. Keine Erzähler-Stimme! Nur echte Charakter-Dialoge (hero, villain, ally, master) und Kämpfe mit extremem Cliffhanger am Ende. Antworte NUR als JSON mit {req.acts} Szenen: {{"titel": "Episodentitel", "zusammenfassung": "1 Satz für Serien-Bibel", "szenen": [{{"nr": 1, "rolle": "hero", "sprecher": "{req.char_name}", "dialog": "Gesprochener Satz auf Deutsch", "bild_prompt": "Detailed English 1080p anime keyframe prompt"}}]}}"""
-        script = call_groq(req.groq_key, prompt)
+        prompt = f"""Du bist ein japanischer Top-Anime-Regisseur (Stil: Solo Leveling, Baki & One Piece). Erstelle Staffel {req.season}, Folge {req.episode} zur Idee: "{req.idea}". Hauptfigur: {req.char_name} ({req.char_desc}). Aktueller Stand: {bible.get('level')}. Letzter Cliffhanger: {bible.get('cliffhanger')}. Bisherige Handlung: {past_summary}. Keine Erzähler-Stimme! Nur echte Charakter-Dialoge (hero, villain, ally, master) und Kämpfe mit extremem Cliffhanger am Ende. Antworte NUR als JSON mit {req.acts} Szenen: {{"titel": "Episodentitel", "zusammenfassung": "1 Satz für Serien-Bibel", "neues_level": "Aktuelles Level/Fluch-Stufe nach dieser Folge", "cliffhanger": "Offener Cliffhanger am Ende der Folge", "szenen": [{{"nr": 1, "rolle": "hero", "sprecher": "{req.char_name}", "dialog": "Gesprochener Satz auf Deutsch", "bild_prompt": "Detailed English HD anime keyframe prompt"}}]}}"""
+        script = call_groq_json(req.groq_key, prompt)
         clip_files = []
-                img_base = "".join(["https://", "image.", "pollinations.", "ai", "/prompt/"])
-
+        img_base = "https://pollinations.ai"
 
         JOBS[job_id]["step"] = "2/4: Produziere Anime-Opening & Titelsong..."
         op_wav, op_img, op_mp4 = f"output/{job_id}_op.wav", f"output/{job_id}_op.jpg", f"output/{job_id}_op.mp4"
+        temp_files.extend([op_wav, op_img, op_mp4])
         create_anime_intro_audio(op_wav, duration=8)
-        op_url = img_base + requests.utils.quote(req.style + ", " + req.char_desc + ", epic anime opening title screen") + "?width=1920&height=1080&seed=777&nologo=true"
+        op_url = img_base + requests.utils.quote(req.style + ", " + req.char_desc + ", epic anime opening title screen") + "?width=1280&height=720&seed=777&nologo=true"
         with open(op_img, "wb") as f:
-            f.write(requests.get(op_url).content)
-        subprocess.run(["ffmpeg", "-y", "-loop", "1", "-i", op_img, "-i", op_wav, "-vf", "scale=1920:1080,zoompan=z='min(zoom+0.0015,1.15)':d=240:s=1920x1080", "-c:v", "libx264", "-t", "8", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", op_mp4], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            f.write(requests.get(op_url, timeout=60).content)
+        subprocess.run(["ffmpeg", "-y", "-loop", "1", "-i", op_img, "-i", op_wav, "-vf", "scale=1280:720,zoompan=z='min(zoom+0.0015,1.15)':d=200:s=1280x720", "-c:v", "libx264", "-preset", "ultrafast", "-t", "8", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", op_mp4], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         clip_files.append(op_mp4)
 
         for idx, s in enumerate(script["szenen"]):
             JOBS[job_id]["step"] = f"3/4: Rendere Szene {idx+1}/{len(script['szenen'])} ({s['sprecher']})..."
             img_path, aud_path, vid_path = f"output/{job_id}_s{idx}.jpg", f"output/{job_id}_s{idx}.mp3", f"output/{job_id}_s{idx}.mp4"
+            temp_files.extend([img_path, aud_path, vid_path])
             full_p = f"{req.style}, {req.char_desc}, {s['bild_prompt']}"
-            img_u = img_base + requests.utils.quote(full_p) + f"?width=1920&height=1080&seed={1000+idx}&nologo=true"
+            img_u = img_base + requests.utils.quote(full_p) + f"?width=1280&height=720&seed={1000+idx}&nologo=true"
             with open(img_path, "wb") as f:
-                f.write(requests.get(img_u).content)
+                f.write(requests.get(img_u, timeout=60).content)
             await generate_voice_line(s["dialog"], s.get("rolle", "hero"), aud_path)
-            subprocess.run(["ffmpeg", "-y", "-loop", "1", "-i", img_path, "-i", aud_path, "-vf", "scale=1920:1080,zoompan=z='min(zoom+0.001,1.12)':d=300:s=1920x1080", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", vid_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["ffmpeg", "-y", "-loop", "1", "-i", img_path, "-i", aud_path, "-vf", "scale=1280:720,zoompan=z='min(zoom+0.001,1.12)':d=250:s=1280x720", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", vid_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             clip_files.append(vid_path)
 
-        JOBS[job_id]["step"] = "4/4: Schneide fertige 1080p MP4-Episode..."
+        JOBS[job_id]["step"] = "4/4: Schneide fertige HD MP4-Episode..."
         list_txt, final_mp4 = f"output/{job_id}_list.txt", f"output/{job_id}_FINAL.mp4"
+        temp_files.append(list_txt)
         with open(list_txt, "w") as f:
             for c in clip_files:
                 f.write(f"file '{os.path.abspath(c)}'\n")
         subprocess.run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_txt, "-c", "copy", final_mp4], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-        bible["episoden"].append(f"S0{req.season}E0{req.episode} ({script['titel']}): {script['zusammenfassung']}")
-        save_bible(bible)
+        for tf in temp_files:
+            if os.path.exists(tf):
+                os.remove(tf)
+
+        ep_summary = f"S0{req.season}E0{req.episode} ({script['titel']}): {script['zusammenfassung']}"
+        bible["episoden"].append(ep_summary)
+        bible["level"] = script.get("neues_level", bible.get("level"))
+        bible["cliffhanger"] = script.get("cliffhanger", "Offen")
+        bible.setdefault("completed", []).append({
+            "season": req.season, "episode": req.episode,
+            "titel": script["titel"], "video_file": f"{job_id}_FINAL.mp4",
+            "script": script, "timestamp": time.strftime("%d.%m. %H:%M")
+        })
+        save_json(BIBLE_FILE, bible)
         JOBS[job_id] = {"status": "done", "video_file": f"{job_id}_FINAL.mp4", "script": script}
     except Exception as e:
         JOBS[job_id] = {"status": "error", "error": str(e)}
 
+async def night_autopilot_loop(req: NightAutopilotRequest):
+    global NIGHT_RUNNING
+    NIGHT_RUNNING = True
+    try:
+        for i in range(req.max_episodes):
+            if not NIGHT_RUNNING:
+                break
+            bible = load_json(BIBLE_FILE, {"episoden": [], "completed": [], "level": "Level 1", "cliffhanger": "Keiner"})
+            next_ep_num = len(bible.get("completed", [])) + 1
+            season = ((next_ep_num - 1) // 10) + 1
+            episode = ((next_ep_num - 1) % 10) + 1
+            past = " | ".join(bible["episoden"][-5:]) if bible["episoden"] else "Start der Serie."
+
+            save_json(NIGHT_STATE_FILE, {"running": True, "current": f"Plane S0{season}E0{episode}..."})
+            idea_prompt = f"Erfinde eine extrem spannende 2-Satz-Handlung für Staffel {season}, Folge {episode} des Animes von {req.char_name} ({req.char_desc}). Aktuelles Level: {bible.get('level')}. Letzter Cliffhanger: {bible.get('cliffhanger')}. Bisher passiert: {past}. Löse den Cliffhanger auf und baue einen neuen Solo-Leveling-Spannungsbogen ein!"
+            next_idea = call_groq_raw(req.groq_key, [{"role": "user", "content": idea_prompt}])
+
+            save_json(NIGHT_STATE_FILE, {"running": True, "current": f"Rendere S0{season}E0{episode}..."})
+            job_id = f"auto_{uuid.uuid4().hex[:6]}"
+            ep_req = EpisodeRequest(
+                groq_key=req.groq_key, season=season, episode=episode,
+                idea=next_idea, char_name=req.char_name, char_desc=req.char_desc, style=req.style, acts=4
+            )
+            await produce_episode_task(job_id, ep_req)
+            await asyncio.sleep(5)
+    finally:
+        NIGHT_RUNNING = False
+        save_json(NIGHT_STATE_FILE, {"running": False, "current": "Nacht-Produktion abgeschlossen."})
+
 @app.get("/")
 def health():
-    return {"status": "NOVA ENGINE ONLINE"}
+    return {"status": "NOVA ENGINE 24/7 ONLINE", "night_running": NIGHT_RUNNING}
+
+@app.post("/chat_async")
+def start_chat_job(req: ChatRequest, bg: BackgroundTasks):
+    job_id = uuid.uuid4().hex[:8]
+    CHAT_JOBS[job_id] = {"status": "running"}
+    bg.add_task(run_chat_task, job_id, req)
+    return {"job_id": job_id}
+
+@app.get("/chat_status/{job_id}")
+def get_chat_status(job_id: str):
+    return CHAT_JOBS.get(job_id, {"status": "not_found"})
 
 @app.post("/produce")
 async def start_job(req: EpisodeRequest, bg: BackgroundTasks):
-    job_id = str(uuid.uuid4())[:8]
+    job_id = uuid.uuid4().hex[:8]
     JOBS[job_id] = {"status": "running", "step": "Initialisiere Server..."}
     bg.add_task(produce_episode_task, job_id, req)
     return {"job_id": job_id}
@@ -130,3 +213,22 @@ async def start_job(req: EpisodeRequest, bg: BackgroundTasks):
 @app.get("/status/{job_id}")
 def get_status(job_id: str):
     return JOBS.get(job_id, {"status": "not_found"})
+
+@app.post("/night/start")
+async def start_night(req: NightAutopilotRequest, bg: BackgroundTasks):
+    if NIGHT_RUNNING:
+        return {"status": "already_running"}
+    bg.add_task(night_autopilot_loop, req)
+    return {"status": "started"}
+
+@app.post("/night/stop")
+def stop_night():
+    global NIGHT_RUNNING
+    NIGHT_RUNNING = False
+    return {"status": "stopping"}
+
+@app.get("/night/episodes")
+def get_night_episodes():
+    bible = load_json(BIBLE_FILE, {"episoden": [], "completed": []})
+    state = load_json(NIGHT_STATE_FILE, {"running": NIGHT_RUNNING, "current": "Bereit"})
+    return {"state": state, "episodes": bible.get("completed", [])}
