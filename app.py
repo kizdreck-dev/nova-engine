@@ -112,93 +112,65 @@ def create_battle_bgm(filename, duration=12):
     write_wav(filename, sr, bgm)
 
 def fetch_or_create_scene_image(url, out_path, title_text, color_seed=0, is_battle=False):
-    try:
-        r = requests.get(url, timeout=15)
-        if r.status_code == 200 and len(r.content) > 2000:
-            with open(out_path, "wb") as f:
-                f.write(r.content)
-            img = Image.open(out_path).convert("RGB").resize((960, 540))
-            draw = ImageDraw.Draw(img)
-            if is_battle:
-                draw.rectangle([6, 6, 954, 534], outline=(251, 191, 36), width=6)
-            img.save(out_path, "JPEG")
-            return
-    except Exception:
-        pass
-    colors = [(15, 23, 42), (30, 15, 45), (45, 20, 15), (10, 35, 40)]
-    bg = colors[color_seed % len(colors)]
-    img = Image.new("RGB", (960, 540), color=bg)
+    urls_to_try = [url, url.replace("model=flux", "model=turbo")]
+    for u in urls_to_try:
+        try:
+            r = requests.get(u, timeout=45)
+            if r.status_code == 200 and len(r.content) > 5000:
+                with open(out_path, "wb") as f:
+                    f.write(r.content)
+                return
+        except Exception:
+            pass
+    img = Image.new("RGB", (1024, 576), color=(15, 23, 42))
     draw = ImageDraw.Draw(img)
-    for i in range(0, 960, 35):
-        draw.line([(i, 0), (960 - i, 540)], fill=(251, 191, 36), width=2)
-    draw.rectangle([20, 20, 940, 520], outline=(56, 189, 248), width=4)
-    draw.text((60, 250), title_text[:65], fill=(251, 191, 36))
+    draw.text((60, 270), title_text[:65], fill=(251, 191, 36))
     img.save(out_path, "JPEG")
 
 async def produce_episode_task(job_id, req: EpisodeRequest):
-    temp_files = []
     try:
         bible = load_json(BIBLE_FILE, {"episoden": [], "completed": [], "level": "Level 1 (Menschliches Training & erste Fluch-Funken)", "cliffhanger": "Keiner"})
-        past_summary = " | ".join(bible["episoden"][-5:]) if bible["episoden"] else "Erste Folge der Serie."
-        JOBS[job_id] = {"status": "running", "step": "1/4: Schreibe Drehbuch & scharfe Anime-Szenen..."}
+        past_summary = " | ".join(bible["episoden"][-5:]) if bible["episoden"] else "Erstes Kapitel der Serie."
+        JOBS[job_id] = {"status": "running", "step": "1/3: Schreibe Solo-Leveling-Webtoon-Drehbuch..."}
 
-        prompt = f"""Du bist ein japanischer Top-Anime-Regisseur (Stil: Solo Leveling, Baki & One Piece). Erstelle Staffel {req.season}, Folge {req.episode} zur Idee: "{req.idea}". Hauptfigur: {req.char_name} ({req.char_desc}). Aktueller Stand: {bible.get('level')}. Letzter Cliffhanger: {bible.get('cliffhanger')}. Bisherige Handlung: {past_summary}. Keine Erzähler-Stimme! Nur echte Charakter-Dialoge (hero, villain, ally, master) und Kämpfe mit Cliffhanger. WICHTIG für bild_prompt: Schreibe einen kurzen, klaren englischen Anime-Prompt (max. 15 Wörter, z.B. 'muscular silver-haired anime warrior punching giant rock in dark jungle, crisp cel shading'). Antworte NUR als JSON mit {req.acts} Szenen: {{"titel": "Episodentitel", "zusammenfassung": "1 Satz für Serien-Bibel", "neues_level": "Aktuelles Level nach dieser Folge", "cliffhanger": "Offener Cliffhanger am Ende", "szenen": [{{"nr": 1, "rolle": "hero", "sprecher": "{req.char_name}", "kampf": true, "dialog": "Gesprochener Satz auf Deutsch", "bild_prompt": "Short crisp English anime scene prompt"}}]}}"""
+        prompt = f"""Du bist ein japanischer Top-Manga- & Anime-Regisseur (Stil: Solo Leveling, Baki & One Piece). Erstelle Staffel {req.season}, Kapitel {req.episode} zur Idee: "{req.idea}". Hauptfigur: {req.char_name} ({req.char_desc}). Aktueller Stand: {bible.get('level')}. Letzter Cliffhanger: {bible.get('cliffhanger')}. Bisherige Handlung: {past_summary}. Keine Erzähler-Stimme! Nur packende Charakter-Dialoge (hero, villain, ally, master) und Kämpfe mit extremem Cliffhanger. Für bild_prompt: Schreibe einen klaren englischen 2D-Anime-Prompt (max. 18 Wörter). Antworte NUR als JSON mit {req.acts} Panels: {{"titel": "Kapiteltitel", "zusammenfassung": "1 Satz für Serien-Bibel", "neues_level": "Aktuelles Level nach diesem Kapitel", "cliffhanger": "Offener Cliffhanger am Ende", "szenen": [{{"nr": 1, "rolle": "hero", "sprecher": "{req.char_name}", "kampf": true, "dialog": "Gesprochener Satz auf Deutsch", "bild_prompt": "Crisp English 2D anime panel prompt"}}]}}"""
         script = call_groq_json(req.groq_key, prompt)
-        clip_files = []
         img_base = "".join(["https://", "image.", "pollinations.", "ai", "/prompt/"])
-        sharp_style = "authentic 2d japanese anime tv screenshot, studio A-1 Pictures and Toei Animation cel-shaded art style, hand-drawn bold black ink outlines, flat dramatic anime shading, dynamic action frame, no 3d, no cgi, no photorealism, no airbrush"
+        sharp_style = "authentic 2d japanese webtoon and anime panel, studio A-1 Pictures Solo Leveling art style, bold black ink outlines, dramatic cel shading, no 3d, no cgi"
 
+        JOBS[job_id]["step"] = "2/3: Zeichne Cover-Artwork..."
+        cover_file = f"{job_id}_cover.jpg"
+        cover_url = img_base + requests.utils.quote(f"{sharp_style}, {req.char_desc}, epic chapter cover art, golden lightning aura") + "?width=1024&height=576&model=flux&seed=777&nologo=true"
+        fetch_or_create_scene_image(cover_url, f"output/{cover_file}", f"KAPITEL {req.episode}: {script['titel']}", 0, True)
 
-        
-                JOBS[job_id]["step"] = "2/4: Produziere J-Rock Opening & 3-Schnitt-Trailer..."
-        op_inst, op_vox, op_song, op_mp4 = f"output/{job_id}_inst.wav", f"output/{job_id}_vox.mp3", f"output/{job_id}_song.m4a", f"output/{job_id}_op.mp4"
-        bgm_wav = f"output/{job_id}_bgm.wav"
-        temp_files.extend([op_inst, op_vox, op_song, op_mp4, bgm_wav])
-        create_battle_bgm(bgm_wav, duration=15)
+        panel_list = []
+        for idx, s in enumerate(script["szenen"]):
+            JOBS[job_id]["step"] = f"3/3: Zeichne Panel & Stimme {idx+1}/{len(script['szenen'])} ({s['sprecher']})..."
+            img_file = f"{job_id}_p{idx}.jpg"
+            aud_file = f"{job_id}_a{idx}.mp3"
+            full_p = f"{sharp_style}, {s['bild_prompt']}"
+            img_u = img_base + requests.utils.quote(full_p) + f"?width=1024&height=576&model=flux&seed={1000+idx}&nologo=true"
+            fetch_or_create_scene_image(img_u, f"output/{img_file}", f"Panel {idx+1}: {s['sprecher']}", idx + 1, bool(s.get("kampf", True)))
+            await generate_voice_line(s["dialog"], s.get("rolle", "hero"), f"output/{aud_file}")
+            panel_list.append({
+                "nr": s["nr"], "sprecher": s["sprecher"], "dialog": s["dialog"],
+                "kampf": bool(s.get("kampf", True)), "img_file": img_file, "aud_file": aud_file
+            })
 
-        # 1. Schneller 160-BPM J-Rock Instrumental-Beat (9 Sekunden)
-        sr = 44100
-        t = np.linspace(0, 9, int(sr * 9), False)
-        riffs = [146.83, 146.83, 174.61, 196.00, 220.00, 196.00, 174.61, 130.81, 146.83]
-        inst = np.zeros_like(t)
-        step = sr // 4
-        for i in range(0, len(t), step):
-            f = riffs[(i // step) % len(riffs)]
-            st = t[i:i+step] - t[i]
-            guitar = 0.45 * np.tanh(3.5 * np.sin(2 * np.pi * f * st)) + 0.25 * np.sign(np.sin(2 * np.pi * (f * 1.5) * st))
-            kick = 0.6 * np.exp(-22 * (st % 0.375)) * np.sin(2 * np.pi * 60 * st)
-            snare = 0.3 * np.exp(-30 * ((st + 0.1875) % 0.375)) * np.random.uniform(-1, 1, len(st))
-            inst[i:i+step] = (guitar + kick + snare) * np.exp(-0.8 * (st % 0.375))
-        write_wav(op_inst, sr, np.int16(inst / np.max(np.abs(inst)) * 28000))
+        ep_summary = f"S0{req.season}E0{req.episode} ({script['titel']}): {script['zusammenfassung']}"
+        bible["episoden"].append(ep_summary)
+        bible["level"] = script.get("neues_level", bible.get("level"))
+        bible["cliffhanger"] = script.get("cliffhanger", "Offen")
+        bible.setdefault("completed", []).append({
+            "season": req.season, "episode": req.episode, "titel": script["titel"],
+            "cover_file": cover_file, "panels": panel_list, "script": script,
+            "timestamp": time.strftime("%d.%m. %H:%M")
+        })
+        save_json(BIBLE_FILE, bible)
+        JOBS[job_id] = {"status": "done", "cover_file": cover_file, "panels": panel_list, "script": script}
+    except Exception as e:
+        JOBS[job_id] = {"status": "error", "error": str(e)}
 
-        # 2. Japanischer Anime-Opening-Refrain (Gesang/Shouting via edge-tts)
-        jp_lyrics = call_groq_raw(req.groq_key, [{"role": "user", "content": f"Schreibe einen extrem kurzen, epischen japanischen Shonen-Anime-Opening-Refrain (maximal 12 japanische Wörter in Hiragana/Katakana, keine Übersetzung) für den Helden {req.char_name} und seine goldene Blitz-Aura."}])
-        await edge_tts.Communicate(jp_lyrics.strip()[:80], "ja-JP-KeitaNeural", pitch="+6Hz", rate="+18%").save(op_vox)
-        subprocess.run(["ffmpeg", "-y", "-threads", "1", "-i", op_inst, "-i", op_vox, "-filter_complex", "[0:a]volume=0.85[m];[1:a]volume=1.5[v];[m][v]amix=inputs=2:duration=first[a]", "-map", "[a]", "-c:a", "aac", "-ar", "44100", "-ac", "2", op_song], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-        # 3. Drei schnelle Trailer-Schnitte (je 3 Sekunden = 9 Sekunden Opening)
-        op_cuts_prompts = [
-            f"{sharp_style}, lone muscular warrior silhouette standing on cliff in dark jungle wind, dramatic sky",
-            f"{sharp_style}, glowing menacing eyes in dark forest shadows, intense anime rivalry tension",
-            f"{sharp_style}, roaring silverback ape-warrior unleashing golden lightning aura punch, epic climax frame"
-        ]
-        op_cut_files = []
-        for c_idx, c_prompt in enumerate(op_cuts_prompts):
-            c_img, c_vid = f"output/{job_id}_opc{c_idx}.jpg", f"output/{job_id}_opc{c_idx}.mp4"
-            temp_files.extend([c_img, c_vid])
-            c_url = img_base + requests.utils.quote(c_prompt) + f"?width=960&height=540&model=flux&seed={770+c_idx}&nologo=true"
-            fetch_or_create_scene_image(c_url, c_img, f"GŌKI-EN • S0{req.season}E0{req.episode}", c_idx, is_battle=(c_idx == 2))
-            zoom_expr = "scale=1020:574,crop=960:540:'30+22*sin(t*14)':'17+12*cos(t*11)'" if c_idx == 2 else "scale=1000:562,crop=960:540:'20+12*sin(t*2)':11"
-            subprocess.run(["ffmpeg", "-y", "-threads", "1", "-loop", "1", "-i", c_img, "-vf", zoom_expr, "-c:v", "libx264", "-preset", "ultrafast", "-t", "3", "-pix_fmt", "yuv420p", "-an", c_vid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            op_cut_files.append(c_vid)
-
-        op_list = f"output/{job_id}_oplist.txt"
-        temp_files.append(op_list)
-        with open(op_list, "w") as f:
-            for oc in op_cut_files:
-                f.write(f"file '{os.path.abspath(oc)}'\n")
-        subprocess.run(["ffmpeg", "-y", "-threads", "1", "-f", "concat", "-safe", "0", "-i", op_list, "-i", op_song, "-c:v", "copy", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", op_mp4], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        clip_files.append(op_mp4)
 
 
         for idx, s in enumerate(script["szenen"]):
