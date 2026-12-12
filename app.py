@@ -68,14 +68,15 @@ def create_anime_intro_audio(filename, duration=8):
 
 async def generate_voice_line(text, speaker_role, out_mp3):
     voices = {
-        "hero": ("de-DE-KillianNeural", "-12Hz", "+5%"),
-        "villain": ("de-DE-ConradNeural", "-5Hz", "+10%"),
-        "ally": ("de-DE-KatjaNeural", "+4Hz", "+2%"),
-        "master": ("de-DE-ConradNeural", "-18Hz", "-8%")
+        "hero": ("de-DE-FlorianMultilingualNeural", "+0Hz", "+3%"),
+        "villain": ("de-DE-ConradNeural", "-2Hz", "+0%"),
+        "ally": ("de-DE-SeraphinaMultilingualNeural", "+0Hz", "+2%"),
+        "master": ("de-DE-KillianNeural", "-3Hz", "-4%")
     }
     voice, pitch, rate = voices.get(speaker_role, voices["hero"])
     communicate = edge_tts.Communicate(text, voice, pitch=pitch, rate=rate)
     await communicate.save(out_mp3)
+
 
 def call_groq_raw(key, messages, model="openai/gpt-oss-120b"):
     groq_endpoint = "".join(["https://", "api.", "groq.", "com", "/openai/v1/chat/completions"])
