@@ -208,6 +208,65 @@ async def night_autopilot_loop(req: NightAutopilotRequest):
     finally:
         NIGHT_RUNNING = False
         save_json(NIGHT_STATE_FILE, {"running": False, "current": "Nacht-Produktion abgeschlossen."})
+BRAIN_FILE = "autonomous_brain.json"
+BRAIN_RUNNING = False
+
+class BrainRequest(BaseModel):
+    groq_key: str
+    topic: str
+
+async def autonomous_brain_loop(req: BrainRequest):
+    global BRAIN_RUNNING
+    BRAIN_RUNNING = True
+    try:
+        while BRAIN_RUNNING:
+            brain = load_json(BRAIN_FILE, {"wissen": [], "code_upgrades": []})
+            recent_knowledge = " | ".join(brain["wissen"][-8:]) if brain["wissen"] else "Start."
+
+            # 1. Selbstständiges Lernen & Weltbau für Gōki-En
+            learn_prompt = f"""Du bist eine autonom lernende Anime-Regie-KI. Auftrag: "{req.topic}". Bisheriges Wissen: {recent_knowledge}.
+Erarbeite JETZT einen tiefgehenden neuen Wissensbaustein (Kampftechnik, Gegner-Design, Weltregel oder Spannungsbogen für Gōki-En) UND entwirf einen konkreten Python/HTML-Code-Vorschlag, um unser NOVA-Studio noch besser zu machen.
+Antworte NUR als JSON: {{"thema": "Kurzer Titel", "wissen": "Detaillierter Lerninhalt (2-3 Sätze)", "code_idee": "Kurzer Titel des Code-Upgrades", "code_snippet": "Sauberer, kopierbarer Python- oder JS-Code"}}"""
+
+            try:
+                data = call_groq_json(req.groq_key, learn_prompt)
+                entry = f"[{data.get('thema', 'Wissen')}]: {data.get('wissen', '')}"
+                brain["wissen"].append(entry)
+                if data.get("code_snippet"):
+                    brain["code_upgrades"].append({
+                        "titel": data.get("code_idee", "Auto-Optimierung"),
+                        "code": data.get("code_snippet"),
+                        "zeit": time.strftime("%d.%m. %H:%M")
+                    })
+                save_json(BRAIN_FILE, brain)
+            except Exception:
+                pass
+
+            # Alle 45 Sekunden neuer Lernschritt (hält auch den Render-Server wach!)
+            for _ in range(45):
+                if not BRAIN_RUNNING:
+                    break
+                await asyncio.sleep(1)
+    finally:
+        BRAIN_RUNNING = False
+
+@app.post("/brain/start")
+async def start_brain(req: BrainRequest, bg: BackgroundTasks):
+    if BRAIN_RUNNING:
+        return {"status": "already_running"}
+    bg.add_task(autonomous_brain_loop, req)
+    return {"status": "started"}
+
+@app.post("/brain/stop")
+def stop_brain():
+    global BRAIN_RUNNING
+    BRAIN_RUNNING = False
+    return {"status": "stopped"}
+
+@app.get("/brain/sync")
+def sync_brain():
+    brain = load_json(BRAIN_FILE, {"wissen": [], "code_upgrades": []})
+    return {"running": BRAIN_RUNNING, "wissen": brain["wissen"][-20:], "code_upgrades": brain["code_upgrades"][-10:]}
 
 @app.get("/")
 def health():
