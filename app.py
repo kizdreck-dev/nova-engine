@@ -145,7 +145,8 @@ async def produce_episode_task(job_id, req: EpisodeRequest):
         script = call_groq_json(req.groq_key, prompt)
         clip_files = []
         img_base = "".join(["https://", "image.", "pollinations.", "ai", "/prompt/"])
-        sharp_style = "modern high-budget shonen anime keyframe, crisp clean lineart, vibrant cel shading, sharp focus, 4k"
+        sharp_style = "authentic 2d japanese anime tv screenshot, studio A-1 Pictures and Toei Animation cel-shaded art style, hand-drawn bold black ink outlines, flat dramatic anime shading, dynamic action frame, no 3d, no cgi, no photorealism, no airbrush"
+
 
         JOBS[job_id]["step"] = "2/4: Produziere Anime-Opening..."
         op_wav, op_img, op_mp4 = f"output/{job_id}_op.wav", f"output/{job_id}_op.jpg", f"output/{job_id}_op.mp4"
