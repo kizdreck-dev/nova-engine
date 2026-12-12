@@ -148,17 +148,57 @@ async def produce_episode_task(job_id, req: EpisodeRequest):
         sharp_style = "authentic 2d japanese anime tv screenshot, studio A-1 Pictures and Toei Animation cel-shaded art style, hand-drawn bold black ink outlines, flat dramatic anime shading, dynamic action frame, no 3d, no cgi, no photorealism, no airbrush"
 
 
-        JOBS[job_id]["step"] = "2/4: Produziere Anime-Opening..."
-        op_wav, op_img, op_mp4 = f"output/{job_id}_op.wav", f"output/{job_id}_op.jpg", f"output/{job_id}_op.mp4"
+        
+                JOBS[job_id]["step"] = "2/4: Produziere J-Rock Opening & 3-Schnitt-Trailer..."
+        op_inst, op_vox, op_song, op_mp4 = f"output/{job_id}_inst.wav", f"output/{job_id}_vox.mp3", f"output/{job_id}_song.m4a", f"output/{job_id}_op.mp4"
         bgm_wav = f"output/{job_id}_bgm.wav"
-        temp_files.extend([op_wav, op_img, op_mp4, bgm_wav])
-        create_anime_intro_audio(op_wav, duration=6)
+        temp_files.extend([op_inst, op_vox, op_song, op_mp4, bgm_wav])
         create_battle_bgm(bgm_wav, duration=15)
 
-        op_url = img_base + requests.utils.quote(f"{sharp_style}, muscular silver-haired anime warrior with golden lightning fist, epic title shot") + "?width=960&height=540&model=flux&seed=777&nologo=true"
-        fetch_or_create_scene_image(op_url, op_img, f"STAFFEL {req.season} FOLGE {req.episode}: {script['titel']}", 0, is_battle=True)
-        subprocess.run(["ffmpeg", "-y", "-threads", "1", "-loop", "1", "-i", op_img, "-i", op_wav, "-vf", "scale=1000:562,crop=960:540:'20+15*sin(t*3)':'11+8*cos(t*2)'", "-c:v", "libx264", "-preset", "ultrafast", "-t", "6", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", op_mp4], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # 1. Schneller 160-BPM J-Rock Instrumental-Beat (9 Sekunden)
+        sr = 44100
+        t = np.linspace(0, 9, int(sr * 9), False)
+        riffs = [146.83, 146.83, 174.61, 196.00, 220.00, 196.00, 174.61, 130.81, 146.83]
+        inst = np.zeros_like(t)
+        step = sr // 4
+        for i in range(0, len(t), step):
+            f = riffs[(i // step) % len(riffs)]
+            st = t[i:i+step] - t[i]
+            guitar = 0.45 * np.tanh(3.5 * np.sin(2 * np.pi * f * st)) + 0.25 * np.sign(np.sin(2 * np.pi * (f * 1.5) * st))
+            kick = 0.6 * np.exp(-22 * (st % 0.375)) * np.sin(2 * np.pi * 60 * st)
+            snare = 0.3 * np.exp(-30 * ((st + 0.1875) % 0.375)) * np.random.uniform(-1, 1, len(st))
+            inst[i:i+step] = (guitar + kick + snare) * np.exp(-0.8 * (st % 0.375))
+        write_wav(op_inst, sr, np.int16(inst / np.max(np.abs(inst)) * 28000))
+
+        # 2. Japanischer Anime-Opening-Refrain (Gesang/Shouting via edge-tts)
+        jp_lyrics = call_groq_raw(req.groq_key, [{"role": "user", "content": f"Schreibe einen extrem kurzen, epischen japanischen Shonen-Anime-Opening-Refrain (maximal 12 japanische Wörter in Hiragana/Katakana, keine Übersetzung) für den Helden {req.char_name} und seine goldene Blitz-Aura."}])
+        await edge_tts.Communicate(jp_lyrics.strip()[:80], "ja-JP-KeitaNeural", pitch="+6Hz", rate="+18%").save(op_vox)
+        subprocess.run(["ffmpeg", "-y", "-threads", "1", "-i", op_inst, "-i", op_vox, "-filter_complex", "[0:a]volume=0.85[m];[1:a]volume=1.5[v];[m][v]amix=inputs=2:duration=first[a]", "-map", "[a]", "-c:a", "aac", "-ar", "44100", "-ac", "2", op_song], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        # 3. Drei schnelle Trailer-Schnitte (je 3 Sekunden = 9 Sekunden Opening)
+        op_cuts_prompts = [
+            f"{sharp_style}, lone muscular warrior silhouette standing on cliff in dark jungle wind, dramatic sky",
+            f"{sharp_style}, glowing menacing eyes in dark forest shadows, intense anime rivalry tension",
+            f"{sharp_style}, roaring silverback ape-warrior unleashing golden lightning aura punch, epic climax frame"
+        ]
+        op_cut_files = []
+        for c_idx, c_prompt in enumerate(op_cuts_prompts):
+            c_img, c_vid = f"output/{job_id}_opc{c_idx}.jpg", f"output/{job_id}_opc{c_idx}.mp4"
+            temp_files.extend([c_img, c_vid])
+            c_url = img_base + requests.utils.quote(c_prompt) + f"?width=960&height=540&model=flux&seed={770+c_idx}&nologo=true"
+            fetch_or_create_scene_image(c_url, c_img, f"GŌKI-EN • S0{req.season}E0{req.episode}", c_idx, is_battle=(c_idx == 2))
+            zoom_expr = "scale=1020:574,crop=960:540:'30+22*sin(t*14)':'17+12*cos(t*11)'" if c_idx == 2 else "scale=1000:562,crop=960:540:'20+12*sin(t*2)':11"
+            subprocess.run(["ffmpeg", "-y", "-threads", "1", "-loop", "1", "-i", c_img, "-vf", zoom_expr, "-c:v", "libx264", "-preset", "ultrafast", "-t", "3", "-pix_fmt", "yuv420p", "-an", c_vid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            op_cut_files.append(c_vid)
+
+        op_list = f"output/{job_id}_oplist.txt"
+        temp_files.append(op_list)
+        with open(op_list, "w") as f:
+            for oc in op_cut_files:
+                f.write(f"file '{os.path.abspath(oc)}'\n")
+        subprocess.run(["ffmpeg", "-y", "-threads", "1", "-f", "concat", "-safe", "0", "-i", op_list, "-i", op_song, "-c:v", "copy", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", op_mp4], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         clip_files.append(op_mp4)
+
 
         for idx, s in enumerate(script["szenen"]):
             JOBS[job_id]["step"] = f"3/4: Rendere Szene {idx+1}/{len(script['szenen'])} ({s['sprecher']})..."
