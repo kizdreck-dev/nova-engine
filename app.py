@@ -139,23 +139,24 @@ async def produce_episode_task(job_id, req: EpisodeRequest):
     try:
         bible = load_json(BIBLE_FILE, {"episoden": [], "completed": [], "level": "Level 1 (Menschliches Training & erste Fluch-Funken)", "cliffhanger": "Keiner"})
         past_summary = " | ".join(bible["episoden"][-5:]) if bible["episoden"] else "Erste Folge der Serie."
-        JOBS[job_id] = {"status": "running", "step": "1/4: Schreibe Drehbuch & Kampfszenen..."}
+        JOBS[job_id] = {"status": "running", "step": "1/4: Schreibe Drehbuch & scharfe Anime-Szenen..."}
 
-        prompt = f"""Du bist ein japanischer Top-Anime-Regisseur (Stil: Solo Leveling, Baki & One Piece). Erstelle Staffel {req.season}, Folge {req.episode} zur Idee: "{req.idea}". Hauptfigur: {req.char_name} ({req.char_desc}). Aktueller Stand: {bible.get('level')}. Letzter Cliffhanger: {bible.get('cliffhanger')}. Bisherige Handlung: {past_summary}. Keine Erzähler-Stimme! Nur echte Charakter-Dialoge (hero, villain, ally, master) und Kämpfe mit extremem Cliffhanger am Ende. Antworte NUR als JSON mit {req.acts} Szenen: {{"titel": "Episodentitel", "zusammenfassung": "1 Satz für Serien-Bibel", "neues_level": "Aktuelles Level nach dieser Folge", "cliffhanger": "Offener Cliffhanger am Ende", "szenen": [{{"nr": 1, "rolle": "hero", "sprecher": "{req.char_name}", "kampf": true, "dialog": "Gesprochener Satz auf Deutsch", "bild_prompt": "Detailed English anime keyframe prompt"}}]}}"""
+        prompt = f"""Du bist ein japanischer Top-Anime-Regisseur (Stil: Solo Leveling, Baki & One Piece). Erstelle Staffel {req.season}, Folge {req.episode} zur Idee: "{req.idea}". Hauptfigur: {req.char_name} ({req.char_desc}). Aktueller Stand: {bible.get('level')}. Letzter Cliffhanger: {bible.get('cliffhanger')}. Bisherige Handlung: {past_summary}. Keine Erzähler-Stimme! Nur echte Charakter-Dialoge (hero, villain, ally, master) und Kämpfe mit Cliffhanger. WICHTIG für bild_prompt: Schreibe einen kurzen, klaren englischen Anime-Prompt (max. 15 Wörter, z.B. 'muscular silver-haired anime warrior punching giant rock in dark jungle, crisp cel shading'). Antworte NUR als JSON mit {req.acts} Szenen: {{"titel": "Episodentitel", "zusammenfassung": "1 Satz für Serien-Bibel", "neues_level": "Aktuelles Level nach dieser Folge", "cliffhanger": "Offener Cliffhanger am Ende", "szenen": [{{"nr": 1, "rolle": "hero", "sprecher": "{req.char_name}", "kampf": true, "dialog": "Gesprochener Satz auf Deutsch", "bild_prompt": "Short crisp English anime scene prompt"}}]}}"""
         script = call_groq_json(req.groq_key, prompt)
         clip_files = []
         img_base = "".join(["https://", "image.", "pollinations.", "ai", "/prompt/"])
+        sharp_style = "modern high-budget shonen anime keyframe, crisp clean lineart, vibrant cel shading, sharp focus, 4k"
 
-        JOBS[job_id]["step"] = "2/4: Produziere Anime-Opening & Titelsong..."
+        JOBS[job_id]["step"] = "2/4: Produziere Anime-Opening..."
         op_wav, op_img, op_mp4 = f"output/{job_id}_op.wav", f"output/{job_id}_op.jpg", f"output/{job_id}_op.mp4"
         bgm_wav = f"output/{job_id}_bgm.wav"
         temp_files.extend([op_wav, op_img, op_mp4, bgm_wav])
-        create_anime_intro_audio(op_wav, duration=8)
+        create_anime_intro_audio(op_wav, duration=6)
         create_battle_bgm(bgm_wav, duration=15)
 
-        op_url = img_base + requests.utils.quote(req.style + ", " + req.char_desc + ", epic anime opening title screen, golden lightning aura") + "?width=960&height=540&seed=777&nologo=true"
+        op_url = img_base + requests.utils.quote(f"{sharp_style}, muscular silver-haired anime warrior with golden lightning fist, epic title shot") + "?width=960&height=540&model=flux&seed=777&nologo=true"
         fetch_or_create_scene_image(op_url, op_img, f"STAFFEL {req.season} FOLGE {req.episode}: {script['titel']}", 0, is_battle=True)
-        subprocess.run(["ffmpeg", "-y", "-threads", "1", "-loop", "1", "-i", op_img, "-i", op_wav, "-vf", "scale=1020:574,crop=960:540:'30+20*sin(t*3)':'17+12*cos(t*2)'", "-c:v", "libx264", "-preset", "ultrafast", "-t", "8", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", op_mp4], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["ffmpeg", "-y", "-threads", "1", "-loop", "1", "-i", op_img, "-i", op_wav, "-vf", "scale=1000:562,crop=960:540:'20+15*sin(t*3)':'11+8*cos(t*2)'", "-c:v", "libx264", "-preset", "ultrafast", "-t", "6", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", op_mp4], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         clip_files.append(op_mp4)
 
         for idx, s in enumerate(script["szenen"]):
@@ -163,15 +164,14 @@ async def produce_episode_task(job_id, req: EpisodeRequest):
             img_path, voice_path, mix_path, vid_path = f"output/{job_id}_s{idx}.jpg", f"output/{job_id}_v{idx}.mp3", f"output/{job_id}_m{idx}.mp3", f"output/{job_id}_s{idx}.mp4"
             temp_files.extend([img_path, voice_path, mix_path, vid_path])
             is_battle = bool(s.get("kampf", True))
-            full_p = f"{req.style}, {req.char_desc}, {s['bild_prompt']}"
-            img_u = img_base + requests.utils.quote(full_p) + f"?width=960&height=540&seed={1000+idx}&nologo=true"
+            full_p = f"{sharp_style}, {s['bild_prompt']}"
+            img_u = img_base + requests.utils.quote(full_p) + f"?width=960&height=540&model=flux&seed={1000+idx}&nologo=true"
             fetch_or_create_scene_image(img_u, img_path, f"Szene {idx+1}: {s['sprecher']}", idx + 1, is_battle=is_battle)
             await generate_voice_line(s["dialog"], s.get("rolle", "hero"), voice_path)
 
-            # Stimme + Kampf-Hintergrundmusik mischen
-            subprocess.run(["ffmpeg", "-y", "-threads", "1", "-i", voice_path, "-i", bgm_wav, "-filter_complex", "[0:a]volume=1.3[v];[1:a]volume=0.35[b];[v][b]amix=inputs=2:duration=first[a]", "-map", "[a]", mix_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            vf_shake = "scale=1020:574,crop=960:540:'30+25*sin(t*14)':'17+15*cos(t*11)'" if is_battle else "scale=1000:562,crop=960:540:'20+10*sin(t*1.5)':11"
-            subprocess.run(["ffmpeg", "-y", "-threads", "1", "-loop", "1", "-i", img_path, "-i", mix_path, "-vf", vf_shake, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", vid_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["ffmpeg", "-y", "-threads", "1", "-i", voice_path, "-i", bgm_wav, "-filter_complex", "[0:a]volume=1.4[v];[1:a]volume=0.28[b];[v][b]amix=inputs=2:duration=first[a]", "-map", "[a]", "-ar", "44100", "-ac", "2", mix_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            vf_shake = "scale=1000:562,crop=960:540:'20+18*sin(t*12)':'11+10*cos(t*9)'" if is_battle else "scale=980:551,crop=960:540:'10+6*sin(t*1.5)':5"
+            subprocess.run(["ffmpeg", "-y", "-threads", "1", "-loop", "1", "-i", img_path, "-i", mix_path, "-vf", vf_shake, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", vid_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             clip_files.append(vid_path)
 
         JOBS[job_id]["step"] = "4/4: Schneide fertige MP4-Episode..."
